@@ -45,10 +45,13 @@ export interface AppConfig {
   upstreamConcurrency: number;
   upstreamMinIntervalMs: number;
   upstreamTimeoutMs: number;
+  adminToken: string | null;
+  rateLimitMaxPerMin: number;
 }
 
 export function loadConfig(): AppConfig {
   const rawClientId = process.env.MAL_CLIENT_ID?.trim() ?? '';
+  const rawAdminToken = process.env.ADMIN_TOKEN?.trim() ?? '';
   return {
     port: parsePositiveInt(process.env.PORT, 3000),
     host: process.env.HOST?.trim() || '0.0.0.0',
@@ -59,6 +62,8 @@ export function loadConfig(): AppConfig {
     upstreamConcurrency: parsePositiveInt(process.env.UPSTREAM_CONCURRENCY, 2),
     upstreamMinIntervalMs: parsePositiveInt(process.env.UPSTREAM_MIN_INTERVAL_MS, 350),
     upstreamTimeoutMs: parsePositiveInt(process.env.UPSTREAM_TIMEOUT_MS, 10_000),
+    adminToken: rawAdminToken.length > 0 ? rawAdminToken : null,
+    rateLimitMaxPerMin: parsePositiveInt(process.env.RATE_LIMIT_MAX_PER_MIN, 120),
   };
 }
 

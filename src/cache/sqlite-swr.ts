@@ -44,6 +44,7 @@ export class SwrCache {
   private misses = 0;
   private revalidations = 0;
   private revalidationErrors = 0;
+  private writeCount = 0;
 
   constructor(options: SwrCacheOptions) {
     this.freshTtlMs = options.freshTtlMs;
@@ -80,17 +81,24 @@ export class SwrCache {
 
     if (row) {
       const ageMs = now - row.updated_at;
-      const parsed = JSON.parse(row.value) as T;
-
-      if (ageMs <= freshTtl) {
-        this.hits += 1;
-        return { data: parsed, cacheStatus: 'HIT', ageMs };
+      let parsed: T | undefined;
+      try {
+        parsed = JSON.parse(row.value) as T;
+      } catch {
+        this.db.prepare('DELETE FROM cache_entries WHERE key = ?').run(key);
       }
 
-      if (ageMs <= staleTtl) {
-        this.staleHits += 1;
-        this.triggerBackgroundRevalidation(key, fetcher);
-        return { data: parsed, cacheStatus: 'STALE', ageMs };
+      if (parsed !== undefined) {
+        if (ageMs <= freshTtl) {
+          this.hits += 1;
+          return { data: parsed, cacheStatus: 'HIT', ageMs };
+        }
+
+        if (ageMs <= staleTtl) {
+          this.staleHits += 1;
+          this.triggerBackgroundRevalidation(key, fetcher);
+          return { data: parsed, cacheStatus: 'STALE', ageMs };
+        }
       }
     }
 
@@ -129,6 +137,18 @@ export class SwrCache {
            updated_at = excluded.updated_at`,
       )
       .run(key, serialized, now, now);
+
+    this.writeCount += 1;
+    if (this.writeCount % 100 === 0) {
+      this.pruneExpired(now);
+    }
+  }
+
+  /** Removes entries older than `staleTtlMs` to prevent unbounded database growth. */
+  pruneExpired(now = Date.now()): number {
+    const cutoff = now - this.staleTtlMs;
+    const info = this.db.prepare('DELETE FROM cache_entries WHERE updated_at < ?').run(cutoff);
+    return Number(info.changes);
   }
 
   getStats(): CacheStats {

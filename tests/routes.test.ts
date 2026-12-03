@@ -78,4 +78,41 @@ describe('OpenAPI & Route Registration', () => {
 
     cache.close();
   });
+
+  it('enforces ADMIN_TOKEN on /api/cache/clear, security headers, rate limit, and SSRF guard', async () => {
+    const cache = new SwrCache({ dbPath: ':memory:', freshTtlMs: 60_000, staleTtlMs: 120_000 });
+    const queue = new RateLimitedQueue(1, 0);
+    const web = new MalWebClient(queue, 5000);
+    const animeService = new AnimeService(cache, null, new MalScraper(web, 5000));
+
+    const appNoAdmin = createApp(animeService, undefined, { adminToken: null, rateLimitMaxPerMin: 2 });
+    const res403 = await appNoAdmin.request('/api/cache/clear', { method: 'POST' });
+    expect(res403.status).toBe(403);
+    expect(res403.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(res403.headers.get('X-Frame-Options')).toBe('DENY');
+
+    const appWithAdmin = createApp(animeService, undefined, { adminToken: 'secret-123', rateLimitMaxPerMin: 2 });
+    const res401 = await appWithAdmin.request('/api/cache/clear', {
+      method: 'POST',
+      headers: { 'X-Admin-Token': 'wrong' },
+    });
+    expect(res401.status).toBe(401);
+
+    const res200 = await appWithAdmin.request('/api/cache/clear', {
+      method: 'POST',
+      headers: { 'X-Admin-Token': 'secret-123' },
+    });
+    expect(res200.status).toBe(200);
+
+    // Rate limit check on /v4/* (max 2 per minute)
+    await appWithAdmin.request('/v4/anime/invalid');
+    await appWithAdmin.request('/v4/anime/invalid');
+    const res429 = await appWithAdmin.request('/v4/anime/invalid');
+    expect(res429.status).toBe(429);
+
+    // SSRF guard check on MalWebClient
+    await expect(web.fetchHtml('https://evil.example/secret')).rejects.toThrow(/Blocked non-MAL upstream host/);
+
+    cache.close();
+  });
 });

@@ -17,9 +17,20 @@ import { createSeasonRoutes } from './routes/seasons.js';
 import { createSystemRoutes } from './routes/system.js';
 import { createTopRoutes } from './routes/top.js';
 
-export function createApp(service: AnimeService, extra?: ExtraService): OpenAPIHono {
+export interface CreateAppOptions {
+  adminToken?: string | null;
+  rateLimitMaxPerMin?: number;
+}
+
+export function createApp(
+  service: AnimeService,
+  extra?: ExtraService,
+  options: CreateAppOptions = {},
+): OpenAPIHono {
   const startedAtMs = Date.now();
   const app = new OpenAPIHono();
+  const maxPerMin = options.rateLimitMaxPerMin ?? 120;
+  const ipHits = new Map<string, { count: number; resetAt: number }>();
 
   app.use('*', cors());
 
@@ -28,6 +39,31 @@ export function createApp(service: AnimeService, extra?: ExtraService): OpenAPIH
     await next();
     const durationMs = Math.round(performance.now() - start);
     c.header('X-Response-Time', `${durationMs}ms`);
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('X-Frame-Options', 'DENY');
+    c.header('Referrer-Policy', 'no-referrer');
+  });
+
+  app.use('/v4/*', async (c, next) => {
+    const ip =
+      c.req.header('x-forwarded-for')?.split(',')[0].trim() ||
+      c.req.header('x-real-ip') ||
+      'local';
+    const now = Date.now();
+    if (ipHits.size > 5000) {
+      for (const [k, v] of ipHits) {
+        if (v.resetAt <= now) ipHits.delete(k);
+      }
+    }
+    const entry = ipHits.get(ip);
+    if (!entry || entry.resetAt <= now) {
+      ipHits.set(ip, { count: 1, resetAt: now + 60_000 });
+    } else if (entry.count >= maxPerMin) {
+      return c.json({ status: 429, type: 'RateLimitError', message: 'Too many requests' }, 429);
+    } else {
+      entry.count += 1;
+    }
+    return next();
   });
 
   app.onError((err, c) => {
@@ -37,24 +73,24 @@ export function createApp(service: AnimeService, extra?: ExtraService): OpenAPIH
         {
           status,
           type: 'UpstreamError',
-          message: err.message,
+          message: status === 404 ? 'Resource not found' : 'Upstream request failed',
         },
         status,
       );
     }
 
-    const message = err instanceof Error ? err.message : 'Internal Server Error';
+    console.error('[InternalError]', err);
     return c.json(
       {
         status: 500,
         type: 'InternalError',
-        message,
+        message: 'Internal Server Error',
       },
       500,
     );
   });
 
-  app.route('/', createSystemRoutes(service, startedAtMs));
+  app.route('/', createSystemRoutes(service, startedAtMs, options.adminToken ?? null));
   app.route('/', createAnimeRoutes(service, extra));
   app.route('/', createMangaRoutes(service, extra));
   app.route('/', createNewsRoutes(service));

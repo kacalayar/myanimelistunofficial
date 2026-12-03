@@ -28,15 +28,37 @@ async function loadStats() {
   }
 }
 
-function renderCacheMeta(targetEl, res, elapsedMs, extraText = '') {
-  const cache = res.headers.get('X-Cache') || 'NONE';
-  const time = res.headers.get('X-Response-Time') || `${elapsedMs}ms`;
-  const mode = res.headers.get('X-Upstream-Mode') || '-';
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeHttpUrl(raw) {
+  if (!raw) return '';
+  try {
+    const parsed = new URL(String(raw), window.location.origin);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function renderCacheMeta(targetEl, res, elapsedMs, extraHtml = '') {
+  const cache = escapeHtml(res.headers.get('X-Cache') || 'NONE');
+  const time = escapeHtml(res.headers.get('X-Response-Time') || `${elapsedMs}ms`);
+  const mode = escapeHtml(res.headers.get('X-Upstream-Mode') || '-');
   targetEl.innerHTML = `
     <span class="cache-pill cache-${cache}">X-Cache: ${cache}</span>
     <span>Server Time: <strong>${time}</strong></span>
     <span>Upstream: <strong>${mode}</strong></span>
-    ${extraText ? `<span>${extraText}</span>` : ''}
+    ${extraHtml ? `<span>${extraHtml}</span>` : ''}
   `;
 }
 
@@ -47,10 +69,10 @@ async function fetchAndRenderGrid(endpoint, kind = 'anime') {
     const res = await fetch(endpoint);
     const json = await res.json();
     const elapsed = Math.round(performance.now() - start);
-    renderCacheMeta(browseMeta, res, elapsed, `Endpoint: <code>${endpoint}</code>`);
+    renderCacheMeta(browseMeta, res, elapsed, `Endpoint: <code>${escapeHtml(endpoint)}</code>`);
 
     if (!res.ok || !Array.isArray(json.data)) {
-      animeGrid.innerHTML = `<p style="color: #f87171">${json.message || 'Failed to load data'}</p>`;
+      animeGrid.innerHTML = `<p style="color: #f87171">${escapeHtml(json.message || 'Failed to load data')}</p>`;
       return;
     }
 
@@ -58,14 +80,14 @@ async function fetchAndRenderGrid(endpoint, kind = 'anime') {
     for (const item of json.data) {
       const card = document.createElement('div');
       card.className = 'anime-card';
-      const img = item.images?.jpg?.large_image_url || item.images?.jpg?.image_url || '';
+      const img = safeHttpUrl(item.images?.jpg?.large_image_url || item.images?.jpg?.image_url || '');
       card.innerHTML = `
-        <img src="${img}" alt="${item.title}" loading="lazy" />
+        <img src="${escapeHtml(img)}" alt="${escapeHtml(item.title)}" loading="lazy" />
         <div class="anime-card-body">
-          <div class="anime-card-title">${item.title}</div>
+          <div class="anime-card-title">${escapeHtml(item.title)}</div>
           <div class="anime-card-meta">
-            <span>★ ${item.score ?? 'N/A'}</span>
-            <span>${item.type ?? (kind === 'manga' ? 'Manga' : 'Anime')}</span>
+            <span>★ ${escapeHtml(item.score ?? 'N/A')}</span>
+            <span>${escapeHtml(item.type ?? (kind === 'manga' ? 'Manga' : 'Anime'))}</span>
           </div>
         </div>
       `;
@@ -74,16 +96,8 @@ async function fetchAndRenderGrid(endpoint, kind = 'anime') {
     }
     loadStats();
   } catch (err) {
-    animeGrid.innerHTML = `<p style="color: #f87171">Error: ${err.message}</p>`;
+    animeGrid.innerHTML = `<p style="color: #f87171">Error: ${escapeHtml(err.message)}</p>`;
   }
-}
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 function formatNumber(num) {
@@ -139,8 +153,9 @@ async function openMediaDetail(id, kind = 'anime') {
     const producersList = (data.producers || []).map((p) => escapeHtml(p.name)).join(', ') || '-';
     const licensorsList = (data.licensors || []).map((l) => escapeHtml(l.name)).join(', ') || '-';
     const synonymsText = (data.title_synonyms || []).map(escapeHtml).join(', ');
-    const trailerBtn = data.trailer?.url
-      ? `<a class="btn btn-ghost" href="${escapeHtml(data.trailer.url)}" target="_blank" rel="noreferrer">Watch Trailer ↗</a>`
+    const trailerUrl = safeHttpUrl(data.trailer?.url);
+    const trailerBtn = trailerUrl
+      ? `<a class="btn btn-ghost" href="${escapeHtml(trailerUrl)}" target="_blank" rel="noreferrer">Watch Trailer ↗</a>`
       : '';
 
     const extraLabel = kind === 'manga' ? 'Authors' : 'Studios';
@@ -219,7 +234,8 @@ async function openMediaDetail(id, kind = 'anime') {
           <h3>Streaming & External Links</h3>
           <div class="chip-list">
             ${links
-              .map((l) => `<a class="chip chip-link" href="${escapeHtml(l.url)}" target="_blank" rel="noreferrer">${escapeHtml(l.name)} ↗</a>`)
+              .filter((l) => safeHttpUrl(l.url))
+              .map((l) => `<a class="chip chip-link" href="${escapeHtml(safeHttpUrl(l.url))}" target="_blank" rel="noreferrer">${escapeHtml(l.name)} ↗</a>`)
               .join('')}
           </div>
         </div>`
@@ -357,7 +373,16 @@ document.getElementById('modal-close').addEventListener('click', () => modal.cla
 document.querySelector('.modal-backdrop').addEventListener('click', () => modal.classList.add('hidden'));
 
 document.getElementById('clear-cache-btn').addEventListener('click', async () => {
-  await fetch('/api/cache/clear', { method: 'POST' });
+  const token = window.prompt('Enter ADMIN_TOKEN to clear cache:');
+  if (!token) return;
+  const res = await fetch('/api/cache/clear', {
+    method: 'POST',
+    headers: { 'X-Admin-Token': token },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    window.alert(err.message || 'Failed to clear cache');
+  }
   loadStats();
 });
 

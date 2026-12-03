@@ -22,8 +22,8 @@ const queue = new RateLimitedQueue(config.upstreamConcurrency, config.upstreamMi
 const malApi = config.malClientId
   ? new MalApiClient(config.malClientId, queue, config.upstreamTimeoutMs)
   : null;
-const scraper = new MalScraper(queue, config.upstreamTimeoutMs);
 const webClient = new MalWebClient(queue, config.upstreamTimeoutMs);
+const scraper = new MalScraper(webClient, config.upstreamTimeoutMs);
 
 const service = new AnimeService(cache, malApi, scraper);
 const extraService = new ExtraService(
@@ -33,7 +33,10 @@ const extraService = new ExtraService(
   new DiscoveryScraper(webClient),
   new EntitiesScraper(webClient),
 );
-const app = createApp(service, extraService);
+const app = createApp(service, extraService, {
+  adminToken: config.adminToken,
+  rateLimitMaxPerMin: config.rateLimitMaxPerMin,
+});
 
 const server = serve(
   {

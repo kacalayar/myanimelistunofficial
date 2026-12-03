@@ -13,30 +13,13 @@ import {
   type AnimeSearchFilters,
   type MangaSearchFilters,
 } from '../types/search.js';
-import { RateLimitedQueue, UpstreamError, withTimeoutAndRetry } from './rate-queue.js';
-
-const MAL_WEB_BASE = 'https://myanimelist.net';
-
-const DEFAULT_HEADERS: Record<string, string> = {
-  'User-Agent':
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-  'Accept-Language': 'en-US,en;q=0.9',
-};
-
-function parseNumeric(raw: string | undefined | null): number | null {
-  if (!raw) return null;
-  const cleaned = raw.replace(/[^0-9.]/g, '');
-  if (!cleaned) return null;
-  const num = Number(cleaned);
-  return Number.isFinite(num) ? num : null;
-}
-
-function extractIdFromUrl(href: string | undefined, segment: string): number | null {
-  if (!href) return null;
-  const match = href.match(new RegExp(`/${segment}/(\\d+)`));
-  return match ? Number.parseInt(match[1], 10) : null;
-}
+import {
+  extractIdFromUrl,
+  MAL_WEB_BASE,
+  MalWebClient,
+  parseNumeric,
+} from './mal-web-client.js';
+import type { RateLimitedQueue } from './rate-queue.js';
 
 function readSidebarField($: cheerio.CheerioAPI, label: string): string | null {
   let result: string | null = null;
@@ -798,30 +781,17 @@ export function parseRelationsHtml(html: string): JikanRelationEntry[] {
  * and as an automatic fallback when MAL_CLIENT_ID is not configured.
  */
 export class MalScraper {
-  constructor(
-    private readonly queue: RateLimitedQueue,
-    private readonly timeoutMs: number,
-  ) {}
+  private readonly web: MalWebClient;
 
-  private async fetchHtml(path: string): Promise<string> {
-    const url = `${MAL_WEB_BASE}${path}`;
-    return this.queue.enqueue(() =>
-      withTimeoutAndRetry(
-        async (signal) => {
-          const response = await fetch(url, { signal, headers: DEFAULT_HEADERS });
-          if (!response.ok) {
-            const retryable = response.status === 429 || response.status >= 500;
-            throw new UpstreamError(
-              `MAL web page returned ${response.status} for ${path}`,
-              response.status,
-              retryable,
-            );
-          }
-          return response.text();
-        },
-        { timeoutMs: this.timeoutMs },
-      ),
-    );
+  constructor(queueOrClient: RateLimitedQueue | MalWebClient, timeoutMs = 10_000) {
+    this.web =
+      queueOrClient instanceof MalWebClient
+        ? queueOrClient
+        : new MalWebClient(queueOrClient, timeoutMs);
+  }
+
+  private fetchHtml(path: string): Promise<string> {
+    return this.web.fetchHtml(path);
   }
 
   async getAnimeById(id: number): Promise<JikanAnime> {

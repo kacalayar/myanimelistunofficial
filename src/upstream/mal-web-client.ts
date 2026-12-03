@@ -37,8 +37,19 @@ export class MalWebClient {
     private readonly timeoutMs: number,
   ) {}
 
+  private resolveSafeMalUrl(path: string): string {
+    if (!path.startsWith('http')) {
+      return `${MAL_WEB_BASE}${path.startsWith('/') ? '' : '/'}${path}`;
+    }
+    const parsed = new URL(path);
+    if (parsed.hostname !== 'myanimelist.net' && !parsed.hostname.endsWith('.myanimelist.net')) {
+      throw new UpstreamError(`Blocked non-MAL upstream host: ${parsed.hostname}`, 400, false);
+    }
+    return parsed.toString();
+  }
+
   async fetchHtml(path: string): Promise<string> {
-    const url = path.startsWith('http') ? path : `${MAL_WEB_BASE}${path}`;
+    const url = this.resolveSafeMalUrl(path);
     return this.queue.enqueue(() =>
       withTimeoutAndRetry(
         async (signal) => {
@@ -60,7 +71,7 @@ export class MalWebClient {
 
   /** Fetches HTML and returns the final redirected URL alongside the body (used for /random/*). */
   async fetchWithFinalUrl(path: string): Promise<{ url: string; html: string }> {
-    const url = path.startsWith('http') ? path : `${MAL_WEB_BASE}${path}`;
+    const url = this.resolveSafeMalUrl(path);
     return this.queue.enqueue(() =>
       withTimeoutAndRetry(
         async (signal) => {

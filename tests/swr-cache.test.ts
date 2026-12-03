@@ -57,6 +57,11 @@ describe('SwrCache', () => {
     expect(fourth.data.version).toBe(2);
     expect(fetcher).toHaveBeenCalledTimes(2);
 
+    // Prune expired entries
+    const pruned = cache.pruneExpired(Date.now() + 5000);
+    expect(pruned).toBe(1);
+    expect(cache.getStats().totalEntries).toBe(0);
+
     cache.close();
   });
 });

@@ -54,8 +54,7 @@ export class SwrCache {
       mkdirSync(dirname(options.dbPath), { recursive: true });
     }
 
-    this.db = new DatabaseSync(options.dbPath);
-    this.db.exec(`
+    const schemaSql = `
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS cache_entries (
         key TEXT PRIMARY KEY,
@@ -63,7 +62,17 @@ export class SwrCache {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
-    `);
+    `;
+
+    try {
+      this.db = new DatabaseSync(options.dbPath);
+      this.db.exec(schemaSql);
+    } catch (err) {
+      if (options.dbPath === ':memory:') throw err;
+      console.warn(`[SwrCache] Failed to open writable SQLite at ${options.dbPath}, falling back to :memory:`, err);
+      this.db = new DatabaseSync(':memory:');
+      this.db.exec(schemaSql);
+    }
   }
 
   async getOrFetch<T>(

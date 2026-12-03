@@ -1,6 +1,6 @@
 {
   "name": "mal-unofficial-api",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Fast, timeout-resistant Unofficial MyAnimeList API (Jikan v4 compatible) with Stale-While-Revalidate SQLite caching, Singleflight deduplication, Hybrid MAL API v2 + Scraper, and Web Dashboard.",
   "type": "module",
   "scripts": {
